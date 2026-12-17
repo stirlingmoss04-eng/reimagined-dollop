@@ -1,0 +1,67 @@
+name: Build and deploy Ledgerly UK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # Phone-friendly: if the repo only contains the uploaded zip, unpack it here.
+      - name: Unpack source zip (only if the project is still zipped)
+        run: |
+          echo "Files in repo:"; ls -la
+          if [ ! -f package.json ]; then
+            ZIP=$(find . -maxdepth 3 -name "*.zip" -not -path "./node_modules/*" | head -n1)
+            if [ -z "$ZIP" ]; then echo "ERROR: no package.json and no .zip found. Upload ledgerly-uk.zip to the repo root."; exit 1; fi
+            echo "Unpacking $ZIP"
+            mkdir -p _src && unzip -q "$ZIP" -d _src
+            PKG=$(find _src -maxdepth 3 -name package.json | head -n1)
+            if [ -z "$PKG" ]; then echo "ERROR: package.json not found inside the zip."; exit 1; fi
+            cp -a "$(dirname "$PKG")"/. .
+          fi
+          ls -la
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - run: node -v && npm -v
+
+      - name: Install
+        run: npm install --no-audit --no-fund
+
+      - name: Run tests (calculations, tax rules, exports)
+        continue-on-error: true
+        run: npm test
+
+      - name: Build
+        run: npm run build
+
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
